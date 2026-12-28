@@ -2684,7 +2684,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
       var mcol = d < 0 ? '#199c74' : (d > 0 ? '#d2791f' : '#8a7892');
 
-      var mark = d < 0 ? '▲' + (-d) : (d > 0 ? '▼' + d : '—');
+      var mark = d < 0 ? '▲' + (-d) + '名' : (d > 0 ? '▼' + d + '名' : '持平');
 
       if (d < 0) up++; else if (d > 0) down++; else same++;
 
