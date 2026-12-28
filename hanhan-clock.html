@@ -629,9 +629,9 @@
     <div class="score-sum" id="scoreSum"></div>
     <div class="score-chart" id="scoreChart"></div>
     <div class="score-legend">
-      <span><i class="lg lg-o"></i>10 月</span>
-      <span><i class="lg lg-n"></i>11 月</span>
-      <span><i class="lg lg-p2"></i>预估下次 · 经验</span>
+      <span><i class="lg lg-o"></i>11 月</span>
+      <span><i class="lg lg-n"></i>12 月 · 第三次</span>
+      <span><i class="lg lg-p2"></i>预估期末 · 经验</span>
     </div>
   </section>
 
@@ -863,6 +863,22 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
 
   if (patched) persist();
 
+  /* 出分即结算：每次大考出分，起点换成这一次的名次，经验清零从头攒 */
+  (function settleSeason() {
+    var SEASON = '2026-12-third';
+    if (state.season === SEASON) return;
+    var old = state.xp, sum = 0, k;
+    if (old && typeof old === 'object') {
+      for (k in old) { if (typeof old[k] === 'number') sum += old[k]; }
+      if (sum > 0) {
+        state.xpBak = { at: Date.now(), season: state.season || '旧版', xp: JSON.parse(JSON.stringify(old)) };
+      }
+    }
+    state.xp = {};
+    state.season = SEASON;
+    persist();
+  })();
+
   /* ---------------- 经验存档（换地址/换图标搬数据用） ---------------- */
   (function () {
     var h2 = null;
@@ -889,11 +905,19 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
       return names().map(function (n) { return Math.round((state.xp || {})[n] || 0); }).join(',');
     }
 
+    function bakLine() {
+      var b = state.xpBak;
+      if (!b || !b.xp) return '';
+      return '\n\n上次结算前（' + (b.season || '旧版') + ' · ' + new Date(b.at).toLocaleDateString('zh-CN') + '）：\n' +
+        names().map(function (n) { return n + ' ' + Math.round(b.xp[n] || 0); }).join('   ');
+    }
+
     function summary() {
       var xp = state.xp || {};
       return '各科分钟数（' + names().join(' / ') + '）：\n' +
         names().map(function (n) { return n + ' ' + Math.round(xp[n] || 0); }).join('   ') +
         '\n\n经验串（按上面顺序，七个数字）：\n' + expStr() +
+        bakLine() +
         '\n\n存档时间 ' + new Date().toLocaleString('zh-CN');
     }
 
@@ -2176,17 +2200,17 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
   /* ---------------- 成绩单 ---------------- */
   var SCORES = [
-    { s: '语文', o: 19, n: 16 },
-    { s: '数学', o: 1,  n: 6 },
-    { s: '英语', o: 23, n: 23 },
-    { s: '物理', o: 5,  n: 14 },
-    { s: '化学', o: 15, n: 18 },
-    { s: '政治', o: 24, n: 17 },
-    { s: '历史', o: 29, n: 36 }
+    { s: '语文', o: 16, n: 13 },
+    { s: '数学', o: 6,  n: 4 },
+    { s: '英语', o: 23, n: 22 },
+    { s: '物理', o: 14, n: 9 },
+    { s: '化学', o: 18, n: 34 },
+    { s: '政治', o: 17, n: 26 },
+    { s: '历史', o: 36, n: 30 }
   ];
   var SCORE_MAX = 52;
   /* 每进一名 = 段系数 × (53 − 当前名次) × 科目倍率 分钟
-     段系数：1-10 名 4，11-20 名 2，21 名及以后 1 */
+     段系数：1-3 名 4，4-9 名 3.2，10-14 名 2.2，15-20 名 1.5，21 名及以后 1 */
   var RANK_N = 53;
   var C_BANDS = [{ max: 3, c: 4 }, { max: 9, c: 3.2 }, { max: 14, c: 2.2 }, { max: 20, c: 1.5 }];
   var C_TAIL = 1;
@@ -2204,7 +2228,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
     if (i < 0) return 1;
 
-    return Math.round((SCORES[i].o + SCORES[i].n) / 2);
+    return SCORES[i].n;   /* 起点 = 最近一次大考的名次 */
 
   }
 
