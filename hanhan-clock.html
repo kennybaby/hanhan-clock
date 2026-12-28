@@ -347,6 +347,12 @@
   .tail{animation:tail 2.6s ease-in-out infinite;transform-box:fill-box;transform-origin:0% 50%}
   @keyframes tail{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(10deg)}}
 
+  /* ---------- 小屏 ---------- */
+  @media (max-width:1319px){
+    .wrap{display:block;max-width:780px}
+    .col + .col{margin-top:14px}
+  }
+
   /* ---------- iPad 横屏 / 宽屏 ---------- */
   @media (min-width:900px) and (max-width:1319px){
     .wrap{max-width:1080px;padding:18px 18px 26px}
@@ -356,12 +362,6 @@
     .score-head h2{font-size:18px}
     .score-legend{font-size:12.5px}
     .sum-pill{font-size:13px;padding:5px 13px}
-  }
-
-  /* ---------- 小屏 ---------- */
-  @media (max-width:1319px){
-    .wrap{display:block;max-width:780px}
-    .col + .col{margin-top:14px}
   }
     .pick{position:fixed;top:0;right:0;bottom:0;left:0;z-index:105;display:flex;align-items:center;justify-content:center;background:rgba(74,58,82,.30)}
   .pick.hidden{display:none}
@@ -2598,7 +2598,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
   function renderScores() {
 
-    var host = document.getElementById('scoreChart');var cw = host ? host.clientWidth : 0;var base = cw || window.innerWidth || 9999;var narrow = base < 520;var wide = base >= 860;
+    var host = document.getElementById('scoreChart');var cw = host ? host.clientWidth : 0;var base = cw || window.innerWidth || 9999;var narrow = base < 520;var wide = base >= 820;
 
     var W = narrow ? 356 : (wide ? Math.max(880, Math.min(1180, Math.round(base))) : 664);
 
