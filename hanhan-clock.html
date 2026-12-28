@@ -235,13 +235,14 @@
 
   .score-chart{margin-top:8px}
   .score-chart svg{width:664px;max-width:100%;height:auto;display:block;margin:0 auto}
-  .score-chart text{font-family:inherit}
+  .score-chart text{font-family:inherit;paint-order:stroke;stroke:#fff;stroke-width:1.9;stroke-linejoin:round}
   .score-tip{margin:10px 0 0;font-size:11.5px;line-height:1.7;color:var(--ink-soft)}  .exam-note,.score-tip{display:none}
   .score-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:10px 0 0;font-size:11.5px;color:var(--ink-soft)}
-  .score-legend.two span:first-child{display:none}
+  .score-legend.two span:nth-child(-n+2){display:none}
   .score-legend span{display:inline-flex;align-items:center;gap:4px}
   .score-legend .lg{display:inline-block;width:9px;height:9px;border-radius:3px}
-  .score-legend .lg-o{background:#a9c4ee}
+  .score-legend .lg-p0{background:#dbe7f7;border:1px solid #c9daef}
+  .score-legend .lg-o{background:#93b8ea}
   .score-legend .lg-n{background:linear-gradient(180deg,#5ecfa4,#7fd3b3)}
   .score-legend .lg-p{background:#fbeeff;border:1px dashed #c9a2ec}
   .score-legend .lg-p2{background:linear-gradient(180deg,#ffd166 0 34%,#a97ce8 34% 56%,#fbeeff 56% 100%);border:1px dashed #c9a2ec}
@@ -345,6 +346,17 @@
   }
   .tail{animation:tail 2.6s ease-in-out infinite;transform-box:fill-box;transform-origin:0% 50%}
   @keyframes tail{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(10deg)}}
+
+  /* ---------- iPad 横屏 / 宽屏 ---------- */
+  @media (min-width:900px) and (max-width:1319px){
+    .wrap{max-width:1080px;padding:18px 18px 26px}
+  }
+  @media (min-width:900px){
+    .score-chart svg{width:100%;max-width:1180px}
+    .score-head h2{font-size:18px}
+    .score-legend{font-size:12.5px}
+    .sum-pill{font-size:13px;padding:5px 13px}
+  }
 
   /* ---------- 小屏 ---------- */
   @media (max-width:1319px){
@@ -629,6 +641,7 @@
     <div class="score-sum" id="scoreSum"></div>
     <div class="score-chart" id="scoreChart"></div>
     <div class="score-legend">
+      <span><i class="lg lg-p0"></i>10 月</span>
       <span><i class="lg lg-o"></i>11 月</span>
       <span><i class="lg lg-n"></i>12 月 · 第三次</span>
       <span><i class="lg lg-p2"></i>预估期末 · 经验</span>
@@ -2200,13 +2213,13 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
   /* ---------------- 成绩单 ---------------- */
   var SCORES = [
-    { s: '语文', o: 16, n: 13 },
-    { s: '数学', o: 6,  n: 4 },
-    { s: '英语', o: 23, n: 22 },
-    { s: '物理', o: 14, n: 9 },
-    { s: '化学', o: 18, n: 34 },
-    { s: '政治', o: 17, n: 26 },
-    { s: '历史', o: 36, n: 30 }
+    { s: '语文', p: 19, o: 16, n: 13 },
+    { s: '数学', p: 1,  o: 6,  n: 4 },
+    { s: '英语', p: 23, o: 23, n: 22 },
+    { s: '物理', p: 5,  o: 14, n: 9 },
+    { s: '化学', p: 15, o: 18, n: 34 },
+    { s: '政治', p: 24, o: 17, n: 26 },
+    { s: '历史', p: 29, o: 36, n: 30 }
   ];
   var SCORE_MAX = 52;
   /* 每进一名 = 段系数 × (53 − 当前名次) × 科目倍率 分钟
@@ -2585,19 +2598,19 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
   function renderScores() {
 
-    var host = document.getElementById('scoreChart');var cw = host ? host.clientWidth : 0;var narrow = (cw || window.innerWidth || 9999) < 520;
+    var host = document.getElementById('scoreChart');var cw = host ? host.clientWidth : 0;var base = cw || window.innerWidth || 9999;var narrow = base < 520;var wide = base >= 860;
 
-    var W = narrow ? 356 : 664;
+    var W = narrow ? 356 : (wide ? Math.max(880, Math.min(1180, Math.round(base))) : 664);
 
-    var H = narrow ? 208 : 286;
+    var H = narrow ? 208 : (wide ? 396 : 286);
 
-    var padL = narrow ? 42 : 66;
+    var padL = narrow ? 42 : (wide ? 96 : 66);
 
-    var TOP = narrow ? 16 : 24;
+    var TOP = narrow ? 16 : (wide ? 36 : 24);
 
-    var BOT = narrow ? 158 : 240;
+    var BOT = narrow ? 158 : (wide ? 328 : 240);
 
-    var right = W - (narrow ? 8 : 10);
+    var right = W - (narrow ? 8 : (wide ? 16 : 10));
 
     var areaH = BOT - TOP;
 
@@ -2605,19 +2618,27 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
     var groupW = (right - padL) / SCORES.length;
 
-    var barW = narrow ? 10 : 15;
+    var barW, dBar, slotW;
 
-    var dBar = narrow ? 14 : 21;
+    if (narrow) { barW = 10; dBar = 14; }
+
+    else {
+
+      slotW = groupW * 0.90;
+
+      barW = Math.min(wide ? 20 : 13, slotW * 0.18);
+
+      dBar = (slotW - barW) / 3;
+
+    }
 
     /* 经验进度直接填在"预估下次"那根柱子里，不再单独占一条槽 */
 
-    var cxOff = narrow ? 18 : 32;
+    var fBar = narrow ? 8 : (wide ? 13.5 : 9.4);
 
-    var fBar = narrow ? 8 : 9.6;
+    var fSub = narrow ? 10 : (wide ? 17 : 12);
 
-    var fSub = narrow ? 10 : 12;
-
-    var fTier = narrow ? 7.4 : 9.4;
+    var fTier = narrow ? 7.4 : (wide ? 12.5 : 9.4);
 
     var up = 0, down = 0, same = 0, g = '';
 
@@ -2663,35 +2684,35 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
 
 
-      var gx = padL + i * groupW + Math.max(0, (groupW - (dBar * 2 + barW)) / 2);
-
-      var cx = gx + cxOff;
-
-      var hOld = hOf(r.o), hNew = hOf(r.n);
-
+      var nBars = narrow ? 2 : 4;
+      var span = (nBars - 1) * dBar + barW;
+      var gx = padL + i * groupW + Math.max(0, (groupW - span) / 2);
+      var cx = gx + span / 2;
+      var hP = hOf(r.p || r.o), hOld = hOf(r.o), hNew = hOf(r.n);
       var pred = predOf(r);
-
       var hPr = hOf(pred);
-
-      var xNew = gx + dBar, xPr = gx + dBar * 2;
+      var xOld0 = gx, xOld1 = gx + dBar;
+      var xNew = narrow ? gx + dBar : gx + dBar * 2;
+      var xPr = narrow ? gx + dBar * 2 : gx + dBar * 3;
 
 
 
       if (!narrow) {
-      g += '<rect x="' + gx.toFixed(2) + '" y="' + (BOT - hOld).toFixed(2) + '" width="' + barW + '" height="' + hOld.toFixed(2) + '" rx="4" fill="#a9c4ee"/>';
-
-      g += '<text x="' + (gx + barW / 2).toFixed(2) + '" y="' + (BOT - hOld - 3.5).toFixed(2) + '" text-anchor="middle" fill="#6f86ad" font-size="' + fBar + '" font-weight="700">' + r.o + '</text>';
+        g += '<rect x="' + xOld0.toFixed(2) + '" y="' + (BOT - hP).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + hP.toFixed(2) + '" rx="4" fill="#dbe7f7"/>';
+        g += '<text x="' + (xOld0 + barW / 2).toFixed(2) + '" y="' + (BOT - hP - 3.5).toFixed(2) + '" text-anchor="middle" fill="#9db1cb" font-size="' + fBar + '" font-weight="700">' + r.p + '</text>';
+        g += '<rect x="' + xOld1.toFixed(2) + '" y="' + (BOT - hOld).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + hOld.toFixed(2) + '" rx="4" fill="#93b8ea"/>';
+        g += '<text x="' + (xOld1 + barW / 2).toFixed(2) + '" y="' + (BOT - hOld - 3.5).toFixed(2) + '" text-anchor="middle" fill="#587bac" font-size="' + fBar + '" font-weight="700">' + r.o + '</text>';
       }
 
 
 
       g += '<g class="nb-g" id="nb-' + i + '" style="--mx:' + Math.min(1.34, BOT / hNew * 0.98).toFixed(2) + '">' +
 
-             '<rect class="nb-glow" x="' + xNew.toFixed(2) + '" y="' + (BOT - hNew).toFixed(2) + '" width="' + barW + '" height="' + hNew.toFixed(2) + '" rx="4" fill="none" stroke="#ffd166" stroke-width="3" opacity="0"/>' +
+             '<rect class="nb-glow" x="' + xNew.toFixed(2) + '" y="' + (BOT - hNew).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + hNew.toFixed(2) + '" rx="4" fill="none" stroke="#ffd166" stroke-width="3" opacity="0"/>' +
 
-             '<rect class="nb-bar" x="' + xNew.toFixed(2) + '" y="' + (BOT - hNew).toFixed(2) + '" width="' + barW + '" height="' + hNew.toFixed(2) + '" rx="4" fill="' + col + '"/>' +
+             '<rect class="nb-bar" x="' + xNew.toFixed(2) + '" y="' + (BOT - hNew).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + hNew.toFixed(2) + '" rx="4" fill="' + col + '"/>' +
 
-             '<rect class="nb-shine" x="' + xNew.toFixed(2) + '" y="' + (BOT - hNew).toFixed(2) + '" width="' + barW + '" height="' + hNew.toFixed(2) + '" rx="4" fill="#fff7d6" opacity="0"/>' +
+             '<rect class="nb-shine" x="' + xNew.toFixed(2) + '" y="' + (BOT - hNew).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + hNew.toFixed(2) + '" rx="4" fill="#fff7d6" opacity="0"/>' +
 
              '<text class="nb-num" x="' + (xNew + barW / 2).toFixed(2) + '" y="' + (BOT - hNew - 3.5).toFixed(2) + '" text-anchor="middle" fill="' + mcol + '" font-size="' + fBar + '" font-weight="700">' + r.n + '</text>' +
 
@@ -2705,7 +2726,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
 
 
-      g += '<rect class="pr-bar" id="pr-' + i + '" x="' + xPr.toFixed(2) + '" y="' + (BOT - hPr).toFixed(2) + '" width="' + barW + '" height="' + hPr.toFixed(2) + '" rx="4" fill="#f7ecff" stroke="#c39be8" stroke-width="1.5" stroke-dasharray="3 2"/>';
+      g += '<rect class="pr-bar" id="pr-' + i + '" x="' + xPr.toFixed(2) + '" y="' + (BOT - hPr).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + hPr.toFixed(2) + '" rx="4" fill="#f7ecff" stroke="#c39be8" stroke-width="1.5" stroke-dasharray="3 2"/>';
 
       g += '<text x="' + (xPr + barW / 2).toFixed(2) + '" y="' + (BOT - hPr - 3.5).toFixed(2) + '" text-anchor="middle" fill="#a97ce8" font-size="' + fBar + '" font-weight="700">' + pred + '</text>';
 
@@ -2713,7 +2734,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
       var xi = xpInfo(r.s);
 
-      var addY = BOT + (narrow ? 35 : 38);
+      var addY = BOT + (narrow ? 35 : (wide ? 54 : 39));
 
       var xpH = Math.max(0.8, xi.pct * hPr);
 
@@ -2722,16 +2743,16 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
 
 
-      g += '<text x="' + cx.toFixed(2) + '" y="' + (BOT + (narrow ? 13 : 15)) + '" text-anchor="middle" fill="#4a3a52" font-size="' + fSub + '" font-weight="700">' + r.s + '</text>';
+      g += '<text x="' + cx.toFixed(2) + '" y="' + (BOT + (narrow ? 13 : (wide ? 23 : 15))) + '" text-anchor="middle" fill="#4a3a52" font-size="' + fSub + '" font-weight="700">' + r.s + '</text>';
 
-      g += '<text x="' + cx.toFixed(2) + '" y="' + (BOT + (narrow ? 25 : 29)) + '" text-anchor="middle" fill="' + (xi.done ? '#d98b12' : mcol) + '" font-size="' + fBar + '" font-weight="700">' + (xi.done ? '巩固' : mark) + '</text>';
+      g += '<text x="' + cx.toFixed(2) + '" y="' + (BOT + (narrow ? 25 : (wide ? 42 : 29))) + '" text-anchor="middle" fill="' + (xi.done ? '#d98b12' : mcol) + '" font-size="' + fBar + '" font-weight="700">' + (xi.done ? '巩固' : mark) + '</text>';
 
       if (state.showAdj !== false) {
-        var adjGap = narrow ? 8.6 : 10.6;
-        var adjR = narrow ? 5 : 6;
-        var hotR = narrow ? 7.6 : 9;
-        var adjT = (addY + (narrow ? 2.9 : 3.4)).toFixed(2);
-        var adjF = narrow ? 9 : 11;
+        var adjGap = narrow ? 8.6 : (wide ? 18 : 10.6);
+        var adjR = narrow ? 5 : (wide ? 9 : 6);
+        var hotR = narrow ? 7.6 : (wide ? 14 : 9);
+        var adjT = (addY + (narrow ? 2.9 : (wide ? 5 : 3.4))).toFixed(2);
+        var adjF = narrow ? 9 : (wide ? 15 : 11);
         g += '<g class="xp-dec" data-sub="' + r.s + '">' +
              '<circle cx="' + (cx - adjGap).toFixed(2) + '" cy="' + addY + '" r="' + hotR + '" fill="#ffffff" fill-opacity="0.01"/>' +
              '<circle cx="' + (cx - adjGap).toFixed(2) + '" cy="' + addY + '" r="' + adjR + '" fill="#f8f0fd" stroke="#ddc8f0" stroke-width="1"/>' +
