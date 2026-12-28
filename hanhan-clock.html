@@ -2241,7 +2241,13 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
     if (i < 0) return 1;
 
-    return SCORES[i].n;   /* 起点 = 最近一次大考的名次 */
+    var r = SCORES[i];
+
+    var p0 = (typeof r.p === 'number') ? r.p : r.o;
+
+    /* 起点 = 前三次大考（10月/11月/12月）的平均名次 */
+
+    return Math.max(1, Math.round((p0 + r.o + r.n) / 3));
 
   }
 
