@@ -753,7 +753,7 @@
         <button class="undo" id="undoBtn">我没答完 ⏳</button>
         <button class="done" id="doneBtn">我答完了 ✅</button>
       </div>
-      <button class="ring-wake hidden" id="ringWake" type="button">🔊 没声音？点我一下</button>
+      <button class="ring-wake hidden" id="ringWake" type="button">🔊 没声音？点我出声</button>
     </div>
   </div>
 </div>
@@ -1036,7 +1036,7 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
 
 
   var ac = null, master = null, loopId = null, soundOn = false;
-  var keepAlive = null, soundRetry = null, audioSessionSet = false;
+  var keepAlive = null, soundRetry = null, audioSessionSet = false, ringOn = false, ringWant = '';
 
   /* iOS 16.4+：把页面声明成“播放”用途 —— 侧边静音键不再闷掉声音，后台也更不容易被冻住 */
   function setAudioSession() {
@@ -1062,14 +1062,26 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
   })();
 
   function startKeepAlive() {
-    if (keepAlive || !SILENT_SRC) return;
+    if (!SILENT_SRC) return;
     try {
-      keepAlive = new Audio(SILENT_SRC);
-      keepAlive.loop = true;
-      keepAlive.volume = 0.02;
-      var p = keepAlive.play();
-      if (p && p.catch) p.catch(function () { keepAlive = null; });
-    } catch (e) { keepAlive = null; }
+      if (ringing) return;                           /* 响铃期间别碰它，交给铃声 */
+      if (!keepAlive) {
+        keepAlive = new Audio(SILENT_SRC);
+        keepAlive.loop = true;
+        keepAlive.volume = 0.02;
+      }
+      if (keepAlive.src !== SILENT_SRC) keepAlive.src = SILENT_SRC;
+      if (keepAlive.paused) {
+        var p = keepAlive.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  /* 音量统一出口（0~1）。之前这段被补丁误删，导致所有声音在源头就报错 */
+  function volValue() {
+    var v = (typeof state.vol === 'number') ? state.vol : 92;
+    return Math.max(0.05, Math.min(1, v / 100));
   }
 
   function ensureAudio() {
@@ -1125,7 +1137,7 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
   function paintWake() {
     var b = document.getElementById('ringWake');
     if (!b) return;
-    b.classList.toggle('hidden', audioReady());
+    b.classList.toggle('hidden', ringOn);   /* 铃声真在响才收起来 */
   }
 
   var CLIP_CACHE = {}, clipNode = null;
@@ -1335,43 +1347,163 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
     return speak(voiceLines(kind, min));
   }
 
+  /* ---------- 用 JS 合成铃声 wav，交给 <audio> 播放 ----------
+     iOS 上 WebAudio 一旦被系统打断，没有用户手势就死活 resume 不回来；
+     但“已经解锁并在播放”的 <audio> 元素最宽容 —— 直接把静音保活换成铃声。 */
+  var RING_SR = 16000, RING_CACHE = {};
+
+  function wavURI(f32, sr) {
+    var n = f32.length, size = 44 + n * 2, ab = new ArrayBuffer(size), v = new DataView(ab);
+    function wr(o, str) { for (var i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); }
+    wr(0, 'RIFF'); v.setUint32(4, size - 8, true); wr(8, 'WAVE'); wr(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    wr(36, 'data'); v.setUint32(40, n * 2, true);
+    for (var i2 = 0; i2 < n; i2++) {
+      var x = f32[i2];
+      if (x > 1) x = 1; else if (x < -1) x = -1;
+      v.setInt16(44 + i2 * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    var u8 = new Uint8Array(ab), out = '';
+    for (var k = 0; k < u8.length; k += 8192) out += String.fromCharCode.apply(null, u8.subarray(k, k + 8192));
+    return 'data:audio/wav;base64,' + btoa(out);
+  }
+
+  function synthRing(kind) {
+    var sr = RING_SR;
+    var dur = kind === 'bird' ? 3.0 : (kind === 'happy' ? 3.2 : 2.6);
+    var n = Math.floor(sr * dur), buf = new Float32Array(n);
+
+    function ping(freq, t0, len, amp, type) {
+      var s0 = Math.floor(t0 * sr), s1 = Math.min(n, Math.floor((t0 + len) * sr));
+      for (var i = s0; i < s1; i++) {
+        var t = (i - s0) / sr;
+        var env = Math.min(1, t / 0.006) * Math.exp(-t * (type === 'bell' ? 3.4 : 6.2));
+        var ph = 2 * Math.PI * freq * t;
+        var v = Math.sin(ph);
+        if (type === 'bell') v = 0.75 * Math.sin(ph) + 0.25 * Math.sin(2 * ph) * Math.exp(-t * 5.5);
+        buf[i] += amp * env * v;
+      }
+    }
+
+    function sweep(f0, f1, t0, len, amp) {
+      var s0 = Math.floor(t0 * sr), s1 = Math.min(n, Math.floor((t0 + len) * sr));
+      for (var i = s0; i < s1; i++) {
+        var t = (i - s0) / sr, p = t / len;
+        var f = f0 + (f1 - f0) * p;
+        var env = Math.min(1, t / 0.01) * Math.exp(-t * 5.0);
+        buf[i] += amp * env * Math.sin(2 * Math.PI * f * t);
+      }
+    }
+
+    if (kind === 'bird') {
+      sweep(760, 1180, 0.05, 0.10, 0.55); sweep(900, 1320, 0.30, 0.10, 0.5);
+      sweep(640, 1050, 0.75, 0.10, 0.5);  sweep(820, 1250, 1.00, 0.10, 0.45);
+      sweep(700, 1100, 1.40, 0.10, 0.45);
+    } else if (kind === 'happy') {
+      var notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+      for (var i3 = 0; i3 < notes.length; i3++) ping(notes[i3], i3 * 0.17, 0.42, 0.5, 'bell');
+    } else {
+      ping(880, 0.0, 0.55, 0.62, 'bell');
+      ping(1174.7, 0.24, 0.55, 0.55, 'bell');
+      ping(880, 0.64, 0.55, 0.6, 'bell');
+      ping(1174.7, 0.88, 0.75, 0.5, 'bell');
+    }
+
+    /* 归一化，留一点头尾余量 */
+    var peak = 0.0001;
+    for (var i4 = 0; i4 < n; i4++) { var a = Math.abs(buf[i4]); if (a > peak) peak = a; }
+    var g = 0.92 / peak;
+    for (var i5 = 0; i5 < n; i5++) buf[i5] *= g;
+    return wavURI(buf, sr);
+  }
+
+  function ringSrc(kind) {
+    if (!RING_CACHE[kind]) RING_CACHE[kind] = synthRing(kind);
+    return RING_CACHE[kind];
+  }
+
+  /* 铃声响没响，别信 promise，直接看元素状态 */
+  function checkRing() {
+    try {
+      if (ringWant && keepAlive && keepAlive.src === ringWant && !keepAlive.paused && keepAlive.currentTime > 0) ringOn = true;
+    } catch (e) {}
+    paintWake();
+  }
+
+  function ringPlay(kind) {
+    try {
+      if (!keepAlive) keepAlive = new Audio();
+      keepAlive.loop = true;
+      keepAlive.volume = Math.max(0.6, volValue());
+      var want = ringSrc(kind);
+      ringWant = want;
+      if (keepAlive.src !== want) keepAlive.src = want;
+      if (keepAlive.paused) { try { keepAlive.currentTime = 0; } catch (e2) {} }
+      var p = keepAlive.play();
+      if (p && p.then) p.then(checkRing).catch(checkRing);
+      setTimeout(checkRing, 400);
+    } catch (e) { paintWake(); }
+  }
+
   function startSound() {
-    stopSound();
+    clearSoundTimers();
+    ringOn = false;
     ensureAudio();
+    var kind = state.sound || 'ding';
+
+    /* 主路径：把一直在播静音的那个 <audio> 换成铃声（它已被手势解锁，iOS 最买账） */
+    ringPlay(kind);
+
+    /* 没响就每 600ms 换一次重试，最多 25 次 */
+    var n = 0;
+    soundRetry = setInterval(function () {
+      if (++n > 25 || ringOn) { clearInterval(soundRetry); soundRetry = null; return; }
+      ringPlay(kind);
+    }, 600);
+
+    /* 兜底：铃声元素实在播不出来时，用 WebAudio 振荡器顶上 */
     var play = function () {
-      if (!ac) return;
+      if (ringOn || !ac) return;
+      try { if (keepAlive && !keepAlive.paused) return; } catch (e3) {}
       if (ac.state !== 'running') {
         var pr = ac.resume();
         if (pr && pr.catch) pr.catch(function () {});
-        if (ac.state !== 'running') return;   // 还没救回来，先不排音
+        if (ac.state !== 'running') return;
       }
       var t0 = ac.currentTime + 0.05;
-      (SOUNDS[state.sound] || SOUNDS.ding)(t0);
+      (SOUNDS[kind] || SOUNDS.ding)(t0);
     };
-    play();
+    setTimeout(play, 900);
     loopId = setInterval(play, 2800);
-    /* 被系统打断后要好几拍才恢复：前 12 秒每 600ms 踢一次 */
-    if (!audioReady()) {
-      var n = 0;
-      soundRetry = setInterval(function () {
-        if (++n > 20) { clearInterval(soundRetry); soundRetry = null; return; }
-        if (audioReady()) { clearInterval(soundRetry); soundRetry = null; play(); return; }
-        ensureAudio();
-      }, 600);
-    }
-    /* 声音一旦真的响起来，就把“点我”按钮收走 */
-    var pw = 0;
-    if (wakePoll) { clearInterval(wakePoll); }
-    wakePoll = setInterval(function () {
-      paintWake();
-      if (++pw > 16 || audioReady()) { clearInterval(wakePoll); wakePoll = null; }
-    }, 500);
+
+    wakePoll = setInterval(paintWake, 1000);
   }
 
-  function stopSound() {
+  function clearSoundTimers() {
     if (loopId) { clearInterval(loopId); loopId = null; }
     if (soundRetry) { clearInterval(soundRetry); soundRetry = null; }
     if (wakePoll) { clearInterval(wakePoll); wakePoll = null; }
+  }
+
+  /* 铃声停掉后，把同一个元素换回静音继续保活 */
+  function restoreKeepAlive() {
+    try {
+      if (!keepAlive) return;
+      keepAlive.pause();
+      keepAlive.loop = true;
+      keepAlive.volume = 0.02;
+      if (keepAlive.src !== SILENT_SRC) keepAlive.src = SILENT_SRC;
+      var p = keepAlive.play();
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+
+  function stopSound() {
+    clearSoundTimers();
+    ringOn = false;
+    ringWant = '';
+    restoreKeepAlive();
     paintWake();
   }
 
@@ -1949,7 +2081,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
 
   var wakeBtn = $('#ringWake');
   if (wakeBtn) wakeBtn.addEventListener('click', function () {
-    resetAudio();
+    primeAudio();          /* 顺便把 WebAudio 也点亮 */
     if (ringing) startSound();
     paintWake();
   });
@@ -3250,6 +3382,8 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     try {
       setAudioSession();
       if (!audioReady()) primeAudio();
+      startKeepAlive();                 /* 手势里解锁那个 <audio>，为响铃铺路 */
+      if (ringing && !ringOn) startSound();   /* 响铃中随便点一下就再放一次 */
       paintWake();
     } catch (e) {}
   }, true);
