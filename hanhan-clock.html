@@ -190,6 +190,22 @@
   .tdone{display:none;margin:10px auto 2px;border:0;padding:9px 20px;border-radius:999px;background:linear-gradient(135deg,#ff9fb6,#ffc27a);color:#fff;font:inherit;font-size:13px;font-weight:700;letter-spacing:.02em;cursor:pointer;box-shadow:0 12px 22px -14px rgba(255,125,156,.95);transition:transform .15s}
   .timer-live .tdone{display:block}
   .tdone:active{transform:scale(.96)}
+  .t-actions{display:none;gap:8px;margin:10px auto 0;justify-content:center;flex-wrap:wrap}
+  .timer-live .t-actions{display:flex}
+  .t-actions .tdone{margin:0}
+  .tpause{display:none;border:1.5px solid #e7dcf3;background:#fff;color:#7a5c8a;font:inherit;font-size:13px;font-weight:700;
+    padding:9px 18px;border-radius:999px;cursor:pointer;transition:transform .15s,background .15s}
+  .timer-live .tpause{display:inline-block}
+  .tpause:active{transform:scale(.96)}
+  .tpause.on{background:linear-gradient(135deg,#b9a0e0,#9ec8f5);border-color:transparent;color:#fff}
+  .tp-tip{display:none;margin:10px 0 0;text-align:center;font-size:12.5px;color:#9a86ab}
+  .timer-paused .tp-tip{display:block}
+  .timer-paused .timer-num{color:#a892b8}
+  .timer-paused .prog{opacity:.35}
+  .timer-paused .timer-ring{animation:none}
+  .ring-wake{margin-top:12px;border:1.5px dashed #e7b3c8;background:#fffafc;color:#a3607d;font:inherit;font-size:12.5px;
+    font-weight:700;padding:8px 16px;border-radius:999px;cursor:pointer}
+  .ring-wake.hidden{display:none}
 
   /* ---------- 选科目 & 柱子提升动画 ---------- */
 
@@ -622,8 +638,12 @@
       </svg>
       <div class="timer-num" id="timerNum">00:00</div>
     </div>
-    <button class="tdone" type="button" id="timerDone">⚡ 提前完成</button>
-        <button class="tcancel" type="button" id="timerCancel">取消计时</button>
+    <div class="t-actions">
+      <button class="tdone" type="button" id="timerDone">⚡ 提前完成</button>
+      <button class="tpause" type="button" id="timerPause">⏸ 暂停</button>
+    </div>
+    <p class="tp-tip" id="timerTip">⏸ 暂停中，休息一下再继续</p>
+    <button class="tcancel" type="button" id="timerCancel">取消计时</button>
     <div class="t-confirm hidden" id="tConfirm">
       <div class="ico">⏰</div>
       <p id="tcText"></p>
@@ -733,6 +753,7 @@
         <button class="undo" id="undoBtn">我没答完 ⏳</button>
         <button class="done" id="doneBtn">我答完了 ✅</button>
       </div>
+      <button class="ring-wake hidden" id="ringWake" type="button">🔊 没声音？点我一下</button>
     </div>
   </div>
 </div>
@@ -1015,23 +1036,96 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
 
 
   var ac = null, master = null, loopId = null, soundOn = false;
+  var keepAlive = null, soundRetry = null, audioSessionSet = false;
 
-  function volValue() { return Math.max(0, Math.min(1, (state.vol || 0) / 100)); }
+  /* iOS 16.4+：把页面声明成“播放”用途 —— 侧边静音键不再闷掉声音，后台也更不容易被冻住 */
+  function setAudioSession() {
+    if (audioSessionSet) return;
+    try {
+      if (navigator.audioSession) { navigator.audioSession.type = 'playback'; audioSessionSet = true; }
+    } catch (e) {}
+  }
+
+  /* 1 秒静音 wav（运行期生成，不占体积）：让 Safari 认为页面一直在放音频，标签页不被冻结 */
+  var SILENT_SRC = (function () {
+    try {
+      var n = 8000, sr = 8000, size = 44 + n * 2, buf = new ArrayBuffer(size), v = new DataView(buf);
+      function wr(off, str) { for (var i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i)); }
+      wr(0, 'RIFF'); v.setUint32(4, size - 8, true); wr(8, 'WAVE'); wr(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      wr(36, 'data'); v.setUint32(40, n * 2, true);
+      var u8 = new Uint8Array(buf), str = '';
+      for (var k = 0; k < u8.length; k += 8192) str += String.fromCharCode.apply(null, u8.subarray(k, k + 8192));
+      return 'data:audio/wav;base64,' + btoa(str);
+    } catch (e) { return ''; }
+  })();
+
+  function startKeepAlive() {
+    if (keepAlive || !SILENT_SRC) return;
+    try {
+      keepAlive = new Audio(SILENT_SRC);
+      keepAlive.loop = true;
+      keepAlive.volume = 0.02;
+      var p = keepAlive.play();
+      if (p && p.catch) p.catch(function () { keepAlive = null; });
+    } catch (e) { keepAlive = null; }
+  }
 
   function ensureAudio() {
     try {
-      if (!ac) {
-        var Ctor = window.AudioContext || window.webkitAudioContext;
-        if (!Ctor) return false;
+      setAudioSession();
+      var Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return false;
+      if (!ac || ac.state === 'closed') {
         ac = new Ctor();
         master = ac.createGain();
         master.gain.value = volValue() * 1.7;
         master.connect(ac.destination);
       }
-      if (ac.state === 'suspended') ac.resume();
+      if (ac.state !== 'running') {
+        var pr = ac.resume();
+        if (pr && pr.catch) pr.catch(function () {});
+      }
       soundOn = true;
+      startKeepAlive();
       return true;
     } catch (e) { return false; }
+  }
+
+  function audioReady() { return !!(ac && ac.state === 'running'); }
+
+  /* 用一小段静音把 iOS 的音频通道真正点亮（必须在用户手势里调） */
+  function primeAudio() {
+    if (!ensureAudio()) return false;
+    try {
+      if (ac.state !== 'running') {
+        var pr2 = ac.resume();
+        if (pr2 && pr2.catch) pr2.catch(function () {});
+      }
+      var b = ac.createBuffer(1, 1, Math.max(8000, ac.sampleRate || 8000));
+      var src2 = ac.createBufferSource();
+      src2.buffer = b;
+      src2.connect(ac.destination);
+      src2.start(0);
+    } catch (e) {}
+    return audioReady();
+  }
+
+  /* 老 AudioContext 被系统打断后有时救不回来，整条重建 */
+  function resetAudio() {
+    try { if (ac && ac.close) ac.close(); } catch (e) {}
+    ac = null; master = null; clipNode = null;
+    CLIP_CACHE = {}; keepAlive = null;
+    primeAudio();
+  }
+
+  var wakePoll = null;
+
+  function paintWake() {
+    var b = document.getElementById('ringWake');
+    if (!b) return;
+    b.classList.toggle('hidden', audioReady());
   }
 
   var CLIP_CACHE = {}, clipNode = null;
@@ -1243,19 +1337,42 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
 
   function startSound() {
     stopSound();
-    if (!ensureAudio()) return;
+    ensureAudio();
     var play = function () {
       if (!ac) return;
-      if (ac.state === 'suspended') ac.resume();
+      if (ac.state !== 'running') {
+        var pr = ac.resume();
+        if (pr && pr.catch) pr.catch(function () {});
+        if (ac.state !== 'running') return;   // 还没救回来，先不排音
+      }
       var t0 = ac.currentTime + 0.05;
       (SOUNDS[state.sound] || SOUNDS.ding)(t0);
     };
     play();
     loopId = setInterval(play, 2800);
+    /* 被系统打断后要好几拍才恢复：前 12 秒每 600ms 踢一次 */
+    if (!audioReady()) {
+      var n = 0;
+      soundRetry = setInterval(function () {
+        if (++n > 20) { clearInterval(soundRetry); soundRetry = null; return; }
+        if (audioReady()) { clearInterval(soundRetry); soundRetry = null; play(); return; }
+        ensureAudio();
+      }, 600);
+    }
+    /* 声音一旦真的响起来，就把“点我”按钮收走 */
+    var pw = 0;
+    if (wakePoll) { clearInterval(wakePoll); }
+    wakePoll = setInterval(function () {
+      paintWake();
+      if (++pw > 16 || audioReady()) { clearInterval(wakePoll); wakePoll = null; }
+    }, 500);
   }
 
   function stopSound() {
     if (loopId) { clearInterval(loopId); loopId = null; }
+    if (soundRetry) { clearInterval(soundRetry); soundRetry = null; }
+    if (wakePoll) { clearInterval(wakePoll); wakePoll = null; }
+    paintWake();
   }
 
   /* ---------------- 时间工具 ---------------- */
@@ -1399,6 +1516,7 @@ var pad = function (n) { return String(n).padStart(2, '0'); };
   /* ---------------- 作业计时器 ---------------- */
   var tCard = $('#timerCard'), tProg = $('#tProg'), tNum = $('#timerNum');
   var tCursor = null, tEnd = 0, tTotal = 0, tMin = 0, tSub = '', pickMin = 0;
+  var tPaused = false, tPausedLeft = 0;
   var CIRC = 2 * Math.PI * 52;
   var TIMES = [1, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120];
   var TIMER_KEY = 'cuteAlarm.timer';
@@ -1493,7 +1611,11 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
   }
 
   function saveTimer() {
-    try { localStorage.setItem(TIMER_KEY, JSON.stringify({ end: tEnd, total: tTotal, min: tMin, sub: tSub })); } catch (e) {}
+    try {
+      localStorage.setItem(TIMER_KEY, JSON.stringify({
+        end: tEnd, total: tTotal, min: tMin, sub: tSub, paused: tPaused, left: tPausedLeft
+      }));
+    } catch (e) {}
   }
 
   function clearTimerStore() {
@@ -1505,8 +1627,17 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     return pad(Math.floor(s / 60)) + ':' + pad(s % 60);
   }
 
+  function paintPauseBtn() {
+    var b = $('#timerPause');
+    if (b) {
+      b.textContent = tPaused ? '▶️ 继续' : '⏸ 暂停';
+      b.classList.toggle('on', tPaused);
+    }
+    tCard.classList.toggle('timer-paused', tPaused);
+  }
+
   function paintTimer() {
-    var left = tEnd - Date.now();
+    var left = tPaused ? Math.max(0, tPausedLeft) : (tEnd - Date.now());
     if (left < 0) left = 0;
     var text = fmtLeft(left);
     tNum.textContent = text;
@@ -1514,15 +1645,17 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     var ratio = tTotal ? Math.max(0, Math.min(1, left / tTotal)) : 0;
     tProg.style.strokeDashoffset = String(CIRC * (1 - ratio));
 
-    if (tTotal > 0) {
+    if (!tPaused && tTotal > 0) {
       var elapsedMin = Math.floor((tTotal - left) / 60000);
       while (nudgeMarks.length && elapsedMin >= nudgeMarks[0].at) fireNudge(nudgeMarks.shift());
     }
-    if (left <= 0) {
+    if (!tPaused && left <= 0) {
+      tPaused = false;
       stopTimer();
       clearTimerStore();
       closeAsk();
       tCard.classList.remove('timer-live');
+      tCard.classList.remove('timer-paused');
       markActive(0);
       tNum.textContent = '00:00';
       tNum.style.fontSize = '27px';
@@ -1537,7 +1670,11 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     tTotal = min * 60 * 1000;
     tMin = min;
     tEnd = Date.now() + tTotal;
+    tPaused = false;
+    tPausedLeft = 0;
     tCard.classList.add('timer-live');
+    tCard.classList.remove('timer-paused');
+    paintPauseBtn();
     markActive(min);
     nudgeMarks = planNudges(min);
     setWriting(true);
@@ -1553,9 +1690,39 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     setWriting(false);
   }
 
+  function pauseTimer() {
+    if (!tCard.classList.contains('timer-live') || tPaused) return;
+    tPausedLeft = Math.max(0, tEnd - Date.now());
+    tPaused = true;
+    if (tCursor) { clearInterval(tCursor); tCursor = null; }
+    setWriting(false);
+    paintPauseBtn();
+    paintTimer();
+    saveTimer();
+    toast('计时暂停啦，歇一会儿再继续 ⏸');
+  }
+
+  function resumeTimer() {
+    if (!tPaused) return;
+    tEnd = Date.now() + tPausedLeft;
+    tPaused = false;
+    paintPauseBtn();
+    paintTimer();
+    if (tCursor) clearInterval(tCursor);
+    tCursor = setInterval(paintTimer, 500);
+    setWriting(true);
+    saveTimer();
+    toast('接着计时，冲鸭 ✏️');
+  }
+
+  var tPauseBtn = $('#timerPause');
+  if (tPauseBtn) tPauseBtn.addEventListener('click', function () {
+    if (tPaused) resumeTimer(); else pauseTimer();
+  });
+
   function finishEarly() {
     if (!tTotal || !tSub) { toast('先点一个时长，选好科目再开始～'); return; }
-    var left = Math.max(0, tEnd - Date.now());
+    var left = tPaused ? Math.max(0, tPausedLeft) : Math.max(0, tEnd - Date.now());
     var total = tMin || Math.round(tTotal / 60000);
     var doneMin = Math.max(1, Math.round(total - left / 60000));
     var restMin = Math.max(0, Math.round(left / 60000));
@@ -1563,10 +1730,14 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     var okHalf = doneMin >= half;
     var gainMin = okHalf ? (total + restMin) : doneMin;
     var sub = tSub;
+    tPaused = false;
+    tPausedLeft = 0;
+    paintPauseBtn();
     stopTimer();
     clearTimerStore();
     closeAsk();
     tCard.classList.remove('timer-live');
+    tCard.classList.remove('timer-paused');
     markActive(0);
     tNum.textContent = '00:00';
     tNum.style.fontSize = '27px';
@@ -1582,9 +1753,13 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
   if (tDoneBtn) tDoneBtn.addEventListener('click', finishEarly);
 
   function cancelTimer() {
+    tPaused = false;
+    tPausedLeft = 0;
+    paintPauseBtn();
     stopTimer();
     clearTimerStore();
     tCard.classList.remove('timer-live');
+    tCard.classList.remove('timer-paused');
     markActive(0);
     tNum.textContent = '00:00';
     tNum.style.fontSize = '27px';
@@ -1599,7 +1774,8 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
   var tcYes = $('#tcYes'), tcNo = $('#tcNo');
 
   function liveLeft() {
-    return tCard.classList.contains('timer-live') && tEnd - Date.now() > 0;
+    if (!tCard.classList.contains('timer-live')) return false;
+    return tPaused ? tPausedLeft > 0 : (tEnd - Date.now() > 0);
   }
 
   function askConfirm(kind, min) {
@@ -1686,22 +1862,32 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
       var raw = localStorage.getItem(TIMER_KEY);
       if (!raw) return;
       var o = JSON.parse(raw);
-      if (!o || !o.end || !o.total) return;
-      if (o.end - Date.now() > 0) {
-        tTotal = o.total;
-        tEnd = o.end;
-        tMin = o.min;
-        nudgeMarks = planNudges(tMin);
-        var em = Math.floor((tTotal - Math.max(0, tEnd - Date.now())) / 60000);
-        while (nudgeMarks.length && em >= nudgeMarks[0].at) nudgeMarks.shift();
+      if (!o || !o.total) return;
+      if (o.paused && o.left > 0) {
+        tTotal = o.total; tMin = o.min; tSub = o.sub || '';
+        tPaused = true; tPausedLeft = o.left; tEnd = Date.now() + o.left;
         tCard.classList.add('timer-live');
         markActive(tMin);
+        paintPauseBtn();
         paintTimer();
-        if (tCursor) clearInterval(tCursor);
-        tCursor = setInterval(paintTimer, 500);
-      } else {
-        clearTimerStore();
+        return;
       }
+      if (!o.end || o.end - Date.now() <= 0) { clearTimerStore(); return; }
+      tTotal = o.total;
+      tEnd = o.end;
+      tMin = o.min;
+      tSub = o.sub || '';
+      tPaused = false;
+      tPausedLeft = 0;
+      nudgeMarks = planNudges(tMin);
+      var em = Math.floor((tTotal - Math.max(0, tEnd - Date.now())) / 60000);
+      while (nudgeMarks.length && em >= nudgeMarks[0].at) nudgeMarks.shift();
+      tCard.classList.add('timer-live');
+      markActive(tMin);
+      paintPauseBtn();
+      paintTimer();
+      if (tCursor) clearInterval(tCursor);
+      tCursor = setInterval(paintTimer, 500);
     } catch (e) {}
   })();
 
@@ -1716,6 +1902,7 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     box.classList.remove('hidden');
     document.body.classList.add('ringing-mode');
     startSound();
+    setTimeout(paintWake, 1500);
     if (navigator.vibrate) { try { navigator.vibrate([420, 220, 420]); } catch (e) {} }
     clearTimeout(ringTimer);
     ringTimer = setTimeout(function () { stopRing(); }, 5 * 60 * 1000);
@@ -1758,6 +1945,13 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     clearTimerStore();
     stopRing();
     toast('记下啦，没答完也没关系，喘口气再来 ⏳');
+  });
+
+  var wakeBtn = $('#ringWake');
+  if (wakeBtn) wakeBtn.addEventListener('click', function () {
+    resetAudio();
+    if (ringing) startSound();
+    paintWake();
   });
 
   /* ---------------- 选科目：对应那根柱子往上冲 ---------------- */
@@ -2188,25 +2382,37 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
     }
   }
 
+  var lastTickAt = 0;
+  var CATCH_MS = 6 * 60 * 1000;   /* 被冻结过之后，最多补响 6 分钟内错过的闹钟 */
+
   function tick() {
     updateClock();
+    var nowMs = Date.now();
+    var gap = lastTickAt ? nowMs - lastTickAt : 0;
+    lastTickAt = nowMs;
     if (ringing) return;
 
     var now = new Date();
-    var hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
     var dayKey = now.toDateString();
+    var win = gap > 30000 ? CATCH_MS : 100000;   /* 正常 100 秒窗口；被冻过就放宽到 6 分钟 */
 
-    // 正常闹钟
     for (var i = 0; i < alarms.length; i++) {
       var a = alarms[i];
       if (!a.on) continue;
-      if (a.time !== hm) continue;
       if (!dayMatch(a.repeat, now.getDay())) continue;
-      if (a.lastFired === dayKey + ' ' + hm) continue;
-      a.lastFired = dayKey + ' ' + hm;
+      if (a.lastFired === dayKey + ' ' + a.time) continue;
+      var parts = String(a.time || '').split(':');
+      var due = new Date(now.getFullYear(), now.getMonth(), now.getDate(),
+        Number(parts[0]) || 0, Number(parts[1]) || 0, 0, 0).getTime();
+      var late = nowMs - due;
+      if (late < 0 || late > win) continue;
+      a.lastFired = dayKey + ' ' + a.time;
       state.alarms = alarms;
       persist();
-      ring(a);
+      ring({
+        time: a.time,
+        label: (a.label || '时间到啦～') + (late > 95000 ? '（刚刚错过了，补一个）' : '')
+      });
       break;
     }
   }
@@ -3031,9 +3237,22 @@ return '<button class="tbtn" type="button" data-min="' + m + '">' +
   setInterval(updateNext, 20000);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    try { ensureAudio(); } catch (e) {}
+    try { primeAudio(); } catch (e) {}
+    if (ringing) { startSound(); }
     tick();
   });
+  window.addEventListener('pageshow', function () {
+    try { primeAudio(); } catch (e) {}
+    tick();
+  });
+  /* iOS 只有在用户手势里才允许点亮音频：页面里随便点一下就把通道救回来 */
+  document.addEventListener('pointerdown', function () {
+    try {
+      setAudioSession();
+      if (!audioReady()) primeAudio();
+      paintWake();
+    } catch (e) {}
+  }, true);
 
   // 后台心跳，尽量让标签页在后台时也准时检查
   try {
